@@ -41,6 +41,8 @@ dependencies {
     implementation("androidx.core:core-ktx:1.12.0")
     implementation("androidx.appcompat:appcompat:1.6.1")
 // Add to dependencies block
+
+
     implementation("com.squareup.okhttp3:okhttp:4.12.0")  // Latest stable version
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)

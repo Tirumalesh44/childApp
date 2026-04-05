@@ -19,14 +19,18 @@ import androidx.core.app.NotificationCompat
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
-
-
 class MonitoringService : Service() {
 
     companion object {
         const val CHANNEL_ID = "monitoring"
         const val NOTIF_ID = 1
     }
+
+    private val blockedKeywords = listOf(
+        "porn","xxx","sex","pornhub","xnxx","xvideos",
+        "redtube","youporn","spankbang","tube8",
+        "brazzers","beeg","hentai","rule34","onlyfans","ullu"
+    )
 
     private var mediaProjection: MediaProjection? = null
     private var handler: Handler? = null
@@ -42,7 +46,6 @@ class MonitoringService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
 
-        // 🚨 REQUIRED FOR SDK 34+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(
                 NOTIF_ID,
@@ -55,20 +58,23 @@ class MonitoringService : Service() {
 
         val resultCode = intent?.getIntExtra("resultCode", Activity.RESULT_CANCELED)
             ?: Activity.RESULT_CANCELED
+
         val data: Intent? = intent?.getParcelableExtra("data")
 
         if (resultCode != Activity.RESULT_OK || data == null) {
-            Log.d("LEVEL6", "Projection data missing")
+            Log.e("LEVEL6", "Projection permission missing")
             stopSelf()
             return START_NOT_STICKY
         }
 
-        val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        val manager =
+            getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+
         mediaProjection = manager.getMediaProjection(resultCode, data)
 
         mediaProjection?.registerCallback(object : MediaProjection.Callback() {
             override fun onStop() {
-                Log.d("LEVEL6", "User stopped projection")
+                Log.e("LEVEL6", "Projection stopped")
                 stopSelf()
             }
         }, Handler(Looper.getMainLooper()))
@@ -97,7 +103,7 @@ class MonitoringService : Service() {
             metrics.heightPixels,
             metrics.densityDpi,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-            imageReader!!.surface,
+            imageReader?.surface,
             null,
             null
         )
@@ -106,8 +112,10 @@ class MonitoringService : Service() {
 
         captureRunnable = object : Runnable {
             override fun run() {
+
                 captureFrame()
-                handler?.postDelayed(this, 1000)
+
+                handler?.postDelayed(this, 5000)
             }
         }
 
@@ -121,6 +129,7 @@ class MonitoringService : Service() {
         val image = imageReader?.acquireLatestImage() ?: return
 
         try {
+
             val plane = image.planes[0]
             val buffer = plane.buffer
             val pixelStride = plane.pixelStride
@@ -135,7 +144,7 @@ class MonitoringService : Service() {
 
             bitmap.copyPixelsFromBuffer(buffer)
 
-            val croppedBitmap = Bitmap.createBitmap(
+            val cropped = Bitmap.createBitmap(
                 bitmap,
                 0,
                 0,
@@ -143,13 +152,28 @@ class MonitoringService : Service() {
                 image.height
             )
 
+            val resized = Bitmap.createScaledBitmap(
+                cropped,
+                480,
+                800,
+                true
+            )
+
             Log.d("LEVEL6", "Frame captured")
 
-            sendToBackend(croppedBitmap)
+
+            sendToBackend(resized)
+
+
+            bitmap.recycle()
+            cropped.recycle()
 
         } catch (e: Exception) {
-            Log.e("LEVEL6", "Capture error", e)
+
+            Log.e("LEVEL6", "Capture error: ${e.message}")
+
         } finally {
+
             image.close()
         }
     }
@@ -157,86 +181,130 @@ class MonitoringService : Service() {
     private fun sendToBackend(bitmap: Bitmap) {
 
         Thread {
+
             try {
+
                 val deviceId = Settings.Secure.getString(
                     applicationContext.contentResolver,
                     Settings.Secure.ANDROID_ID
                 )
-                Log.d("DEVICE_ID", "Child Device ID: $deviceId")
+
                 val stream = ByteArrayOutputStream()
-                bitmap.compress(Bitmap.CompressFormat.JPEG, 70, stream)
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 60, stream)
                 val bytes = stream.toByteArray()
 
-                val boundary = "Boundary-" + System.currentTimeMillis()
-                val lineEnd = "\r\n"
-                val twoHyphens = "--"
+                val boundary = "Boundary-${System.currentTimeMillis()}"
 
-                val url = URL("https://parental-nsfw-cloud.onrender.com/analyze-frame")
+                val url =
+                    URL("https://parental-nsfw-cloud.onrender.com/analyze-frame")
+
                 val conn = url.openConnection() as HttpURLConnection
+
                 conn.requestMethod = "POST"
                 conn.doOutput = true
-                conn.doInput = true
-                conn.useCaches = false
+                conn.connectTimeout = 10000
+                conn.readTimeout = 10000
 
                 conn.setRequestProperty(
                     "Content-Type",
                     "multipart/form-data; boundary=$boundary"
                 )
 
-                val outputStream = conn.outputStream
+                val output = conn.outputStream
+                val lineEnd = "\r\n"
+                val twoHyphens = "--"
 
-                // Device ID field
-                outputStream.write((twoHyphens + boundary + lineEnd).toByteArray())
-                outputStream.write(
-                    ("Content-Disposition: form-data; name=\"device_id\"" + lineEnd + lineEnd)
-                        .toByteArray()
-                )
-                outputStream.write(deviceId.toByteArray())
-                outputStream.write(lineEnd.toByteArray())
+                output.write((twoHyphens + boundary + lineEnd).toByteArray())
+                output.write(("Content-Disposition: form-data; name=\"device_id\"" + lineEnd + lineEnd).toByteArray())
+                output.write(deviceId.toByteArray())
+                output.write(lineEnd.toByteArray())
 
-                // File field
-                outputStream.write((twoHyphens + boundary + lineEnd).toByteArray())
-                outputStream.write(
-                    ("Content-Disposition: form-data; name=\"file\"; filename=\"frame.jpg\"" + lineEnd)
-                        .toByteArray()
-                )
-                outputStream.write(("Content-Type: image/jpeg" + lineEnd + lineEnd).toByteArray())
-                outputStream.write(bytes)
-                outputStream.write(lineEnd.toByteArray())
+                output.write((twoHyphens + boundary + lineEnd).toByteArray())
+                output.write(("Content-Disposition: form-data; name=\"file\"; filename=\"frame.jpg\"" + lineEnd).toByteArray())
+                output.write(("Content-Type: image/jpeg" + lineEnd + lineEnd).toByteArray())
+                output.write(bytes)
+                output.write(lineEnd.toByteArray())
 
-                // End boundary
-                outputStream.write((twoHyphens + boundary + twoHyphens + lineEnd).toByteArray())
+                output.write((twoHyphens + boundary + twoHyphens + lineEnd).toByteArray())
 
-                outputStream.flush()
-                outputStream.close()
+                output.flush()
+                output.close()
 
                 val responseCode = conn.responseCode
-                Log.d("LEVEL6", "Response Code: $responseCode")
 
-                val responseStream = if (responseCode in 200..299) {
-                    conn.inputStream
-                } else {
-                    conn.errorStream
+                val streamResponse =
+                    if (responseCode in 200..299) conn.inputStream
+                    else conn.errorStream
+
+                val responseText =
+                    streamResponse.bufferedReader().readText()
+
+                Log.d("LEVEL6", "Backend: $responseText")
+
+                val lowerResponse = responseText.lowercase()
+
+                if (lowerResponse.contains("high") && !AppMonitorService.deviceLocked) {
+
+                    Log.d("BLOCK", "HIGH RISK DETECTED")
+
+                    AppMonitorService.deviceLocked = true
+
+                    val intent = Intent(Intent.ACTION_MAIN)
+                    intent.addCategory(Intent.CATEGORY_HOME)
+                    intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                    startActivity(intent)
+
+                    Handler(Looper.getMainLooper()).postDelayed({
+
+                        AppMonitorService.deviceLocked = false
+                        Log.d("BLOCK", "Device unlocked")
+
+                    }, 30000)
                 }
 
-                val response = responseStream.bufferedReader().readText()
-                Log.d("LEVEL6", "Backend: $response")
+                for (word in blockedKeywords) {
+
+                    if (lowerResponse.contains(word) && !AppMonitorService.deviceLocked) {
+
+                        Log.d("BLOCK", "Keyword detected: $word")
+
+                        AppMonitorService.deviceLocked = true
+
+                        val intent = Intent(Intent.ACTION_MAIN)
+                        intent.addCategory(Intent.CATEGORY_HOME)
+                        intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                        startActivity(intent)
+
+                        Handler(Looper.getMainLooper()).postDelayed({
+
+                            AppMonitorService.deviceLocked = false
+
+                        }, 30000)
+
+                        break
+                    }
+                }
 
                 bitmap.recycle()
 
             } catch (e: Exception) {
-                Log.e("LEVEL6", "Backend error", e)
+
+                Log.e("LEVEL6", "Backend error: ${e.message}")
             }
+
         }.start()
     }
 
     private fun createNotificationChannel() {
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+
             val channel = NotificationChannel(
                 CHANNEL_ID,
                 "Monitoring",
                 NotificationManager.IMPORTANCE_LOW
             )
+
             getSystemService(NotificationManager::class.java)
                 .createNotificationChannel(channel)
         }
@@ -251,7 +319,6 @@ class MonitoringService : Service() {
             .build()
 
     override fun onDestroy() {
-        super.onDestroy()
 
         captureRunnable?.let { handler?.removeCallbacks(it) }
 
@@ -261,6 +328,7 @@ class MonitoringService : Service() {
 
         Log.d("LEVEL6", "Service destroyed")
     }
+
 
     override fun onBind(intent: Intent?) = null
 }

@@ -1,5 +1,5 @@
 package com.example.childcontrol
-
+import android.widget.Toast
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -12,7 +12,9 @@ import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
-
+import android.app.AppOpsManager
+import android.content.Context
+import android.os.Process
 class MainActivity : ComponentActivity() {
 
     private lateinit var projectionManager: MediaProjectionManager
@@ -50,6 +52,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        startService(Intent(this, CommandPollingService::class.java))
+        startService(Intent(this, AppMonitorService::class.java))
+        startService(Intent(this, AppUsageService::class.java))
+        openAccessibilitySettings()
+
 
         projectionManager =
             getSystemService(MediaProjectionManager::class.java)
@@ -77,6 +84,21 @@ class MainActivity : ComponentActivity() {
         setContentView(layout)
 
         requestNotificationPermission()
+        if (!hasUsageAccess()) {
+            openUsageAccessSettings()
+        }
+    }
+    fun hasUsageAccess(): Boolean {
+
+        val appOps = getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
+
+        val mode = appOps.checkOpNoThrow(
+            AppOpsManager.OPSTR_GET_USAGE_STATS,
+            Process.myUid(),
+            packageName
+        )
+
+        return mode == AppOpsManager.MODE_ALLOWED
     }
 
     private fun requestNotificationPermission() {
@@ -98,7 +120,25 @@ class MainActivity : ComponentActivity() {
             requestScreenCapture()
         }
     }
+    fun openUsageAccessSettings() {
 
+        val intent = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
+        intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        startActivity(intent)
+
+    }
+    private fun openAccessibilitySettings() {
+
+        Toast.makeText(
+            this,
+            "Enable ChildControl in Accessibility to start protection",
+            Toast.LENGTH_LONG
+        ).show()
+
+        val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+        startActivity(intent)
+
+    }
     private fun requestScreenCapture() {
         val intent = projectionManager.createScreenCaptureIntent()
         screenCaptureLauncher.launch(intent)
